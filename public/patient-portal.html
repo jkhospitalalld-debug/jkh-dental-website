@@ -191,6 +191,33 @@ async function login(){
  }
 }
 
+// WhatsApp direct link (#t=token): log in without typing anything. If the
+// link is expired or invalid, the normal login form stays available.
+async function loginFromLink(){
+ const token = new URLSearchParams(window.location.hash.slice(1)).get('t');
+ if(!token) return;
+ const err = document.getElementById('loginErr');
+ const btn = document.getElementById('loginBtn');
+ btn.disabled=true; btn.textContent="Opening your portal...";
+ try{
+  const res = await fetch(`${BILLING_API}/api/portal-login`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token}),cache:"no-store"});
+  if(res.status===401){
+   err.textContent="This link has expired or is not valid. Please log in with your mobile number.";
+   return;
+  }
+  if(!res.ok) throw new Error('portal-login failed');
+  const data = await res.json();
+  document.getElementById('uhid').value = data.uhid;
+  document.getElementById('mobile').value = data.mobile;
+  await login();
+ }catch(e){
+  err.textContent="Could not open the link right now. Please try again, or log in with your mobile number.";
+ }finally{
+  btn.disabled=false; btn.textContent="Log In";
+ }
+}
+window.addEventListener('DOMContentLoaded', loginFromLink);
+
 async function loadAll(){
  await Promise.all([loadAppointments(), Promise.resolve(loadTreatment())]);
  renderNextAppointment();
