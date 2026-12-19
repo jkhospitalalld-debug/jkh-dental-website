@@ -267,8 +267,14 @@ nav a{width:100%;padding:16px 0;border-bottom:1px solid #eef3f3;font-size:16px}
 <h3 id="payTitle" style="margin:0 0 4px;color:var(--navy)">Advance Payment</h3>
 <p style="font-size:12.5px;color:var(--muted);margin:0 0 10px;line-height:1.5">New patients pay an advance to request an appointment. It is adjusted in your treatment bill.<br>नए मरीज़ को अपॉइंटमेंट के लिए एडवांस देना होता है, जो इलाज के बिल में एडजस्ट होगा।</p>
 <div id="payQr" style="margin:0 auto 8px;width:200px;max-width:100%"></div>
-<a id="payUpiLink" class="btn" href="#" style="display:block;text-decoration:none;text-align:center;margin-bottom:8px">📲 Pay with UPI app</a>
-<p style="font-size:13px;margin:6px 0">UPI ID: <b id="payUpiId"></b></p>
+<a id="payUpiLink" class="btn" href="#" onclick="return openUpiApp(this.href)" style="display:block;text-decoration:none;text-align:center;margin-bottom:8px">📲 Pay with UPI app</a>
+<div style="display:flex;gap:6px;margin-bottom:8px">
+<a id="payGpay" class="btn" href="#" onclick="return openUpiApp(this.href)" style="flex:1;text-decoration:none;text-align:center;background:#fff;color:var(--navy);border:1px solid #cfe3e5;padding:10px 4px;font-size:13px">Google Pay</a>
+<a id="payPhonepe" class="btn" href="#" onclick="return openUpiApp(this.href)" style="flex:1;text-decoration:none;text-align:center;background:#fff;color:var(--navy);border:1px solid #cfe3e5;padding:10px 4px;font-size:13px">PhonePe</a>
+<a id="payPaytm" class="btn" href="#" onclick="return openUpiApp(this.href)" style="flex:1;text-decoration:none;text-align:center;background:#fff;color:var(--navy);border:1px solid #cfe3e5;padding:10px 4px;font-size:13px">Paytm</a>
+</div>
+<p id="payAppHint" style="display:none;background:#fff4e0;color:#7a5b00;border-radius:10px;padding:9px 12px;font-size:12.5px;font-weight:700;margin:0 0 8px">UPI app nahi khula? Upar se apna app chunein, ya UPI ID copy karke apne UPI app mein manually pay karein (amount ₹350, note mein reference code).</p>
+<p style="font-size:13px;margin:6px 0">UPI ID: <b id="payUpiId"></b> <button type="button" id="payCopyBtn" onclick="copyUpiId()" style="background:#fff;color:var(--navy);border:1px solid #cfe3e5;border-radius:8px;padding:4px 10px;font-size:12px;font-weight:700;margin-left:6px;cursor:pointer">Copy</button></p>
 <div style="background:#fff;border:1px dashed #0b8f8f;border-radius:10px;padding:10px;margin:10px 0">
 <span style="font-size:12px;color:var(--muted)">Your payment reference</span><br>
 <b id="payRefText" style="font-size:22px;letter-spacing:2px;color:var(--navy)"></b><br>
@@ -626,7 +632,12 @@ function showPayBox(){
  document.getElementById("payTitle").textContent="Advance Payment: ₹"+ADVANCE_AMOUNT;
  document.getElementById("payUpiId").textContent=CLINIC_UPI_ID;
  document.getElementById("payRefText").textContent=payRef;
+ const qs=upi.slice(upi.indexOf("?"));
  document.getElementById("payUpiLink").href=upi;
+ document.getElementById("payGpay").href="tez://upi/pay"+qs;
+ document.getElementById("payPhonepe").href="phonepe://pay"+qs;
+ document.getElementById("payPaytm").href="paytmmp://pay"+qs;
+ document.getElementById("payAppHint").style.display="none";
  try{
   const q=qrcode(0,"M");q.addData(upi);q.make();
   document.getElementById("payQr").innerHTML=q.createImgTag(6,2);
@@ -636,6 +647,37 @@ function showPayBox(){
  document.getElementById("payBox").style.display="block";
  document.getElementById("bookBtn").style.display="none";
  document.getElementById("payBox").scrollIntoView({behavior:"smooth",block:"center"});
+}
+// Opens the UPI app. If the page stays in front for ~2s the app did not
+// open (blocked scheme / in-app browser), so a hint with other options shows.
+function openUpiApp(url){
+ let left=false;
+ const mark=()=>{left=true;};
+ window.addEventListener("pagehide",mark,{once:true});
+ window.addEventListener("blur",mark,{once:true});
+ document.addEventListener("visibilitychange",()=>{if(document.hidden)left=true;},{once:true});
+ setTimeout(()=>{
+  if(!left) document.getElementById("payAppHint").style.display="block";
+ },2000);
+ window.location.href=url;
+ return false;
+}
+function copyUpiId(){
+ const btn=document.getElementById("payCopyBtn");
+ const done=ok=>{
+  btn.textContent=ok?"Copied ✓":"Copy failed";
+  btn.style.background=ok?"#d4f4dd":"#fbdada";
+  setTimeout(()=>{btn.textContent="Copy";btn.style.background="#fff";},2000);
+ };
+ const fallback=()=>{
+  try{
+   const t=document.createElement("textarea");t.value=CLINIC_UPI_ID;document.body.appendChild(t);
+   t.select();const ok=document.execCommand("copy");document.body.removeChild(t);done(ok);
+  }catch(e){done(false);}
+ };
+ if(navigator.clipboard&&navigator.clipboard.writeText){
+  navigator.clipboard.writeText(CLINIC_UPI_ID).then(()=>done(true),fallback);
+ }else fallback();
 }
 function setApptError(text){
  const apptMsg=document.getElementById("apptMsg");
