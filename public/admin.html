@@ -475,6 +475,8 @@ async function delVideo(id){
  loadVideos();
 }
 
+let apptSub="new"; // "new" = paid website requests, "existing" = Patient Portal requests
+function setApptSub(v){apptSub=v;loadAppointments();}
 async function loadAppointments(){
  const list=document.getElementById("apptList");
  const dateInput=document.getElementById("apptDateFilter");
@@ -514,15 +516,30 @@ async function loadAppointments(){
  }else{
   html+=`<div style="background:#f0f4f4;border-radius:12px;padding:14px;margin-bottom:16px;text-align:center;color:var(--muted)">No appointments found for ${selectedDate}.</div>`;
  }
- html+=data.map(a=>`
+ const isExisting=a=>a.source==='portal'||(!a.source&&/existing/i.test(a.patient_type||''));
+ const newList=data.filter(a=>!isExisting(a)), oldList=data.filter(isExisting);
+ const toVerify=newList.filter(a=>a.status==='pending').length;
+ const oldPending=oldList.filter(a=>a.status==='pending').length;
+ const subOn='margin:0;width:auto;', subOff='margin:0;width:auto;background:white;color:var(--navy);border:1px solid #d4e5e7;';
+ html+=`<div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap">
+  <button onclick="setApptSub('new')" style="${apptSub==='new'?subOn:subOff}">🆕 New Patients (Paid) — ${newList.length}${toVerify?` • ${toVerify} to verify`:''}</button>
+  <button onclick="setApptSub('existing')" style="${apptSub==='existing'?subOn:subOff}">🔁 Existing (Portal) — ${oldList.length}${oldPending?` • ${oldPending} pending`:''}</button>
+ </div>`;
+ const shown=apptSub==='existing'?oldList:newList;
+ if(!shown.length) html+='<p style="color:var(--muted)">No requests in this list yet.</p>';
+ html+=shown.map(a=>`
   <div class="appt-card">
    <h4>${esc(a.name)} <span class="badge ${a.status}">${a.status}</span></h4>
+   ${a.pay_ref?`<div style="background:${a.pay_status==='verified'?'#d4f4dd':'#fff3cd'};border-radius:10px;padding:8px 12px;margin:6px 0;font-size:13px">
+    💳 <b>₹${esc(a.pay_amount||350)}</b> UPI advance • Ref: <b>${esc(a.pay_ref)}</b> • UTR: <b>${esc(a.pay_utr)}</b><br>
+    <span style="font-size:12px">${a.pay_status==='verified'?'✅ Payment verified':'⏳ Check this payment in your UPI app, then confirm'}</span>
+   </div>`:''}
    <p>📞 ${esc(a.phone)} &nbsp;•&nbsp; ${esc(a.patient_type||'-')}</p>
    <p>🦷 ${esc(a.service||'-')}</p>
    <p>📅 ${esc(a.pref_date||'-')} &nbsp; 🕒 ${esc(a.pref_time||'-')}</p>
    ${a.message?`<p>📝 ${esc(a.message)}</p>`:""}
    <div class="appt-actions">
-    <button onclick="setStatus(${a.id},'confirmed','${esc(a.phone)}','${esc(a.name)}','${esc(a.pref_date||'')}','${esc(a.pref_time||'')}')" style="background:#0b8f8f;color:#fff">Confirm</button>
+    <button onclick="setStatus(${a.id},'confirmed','${esc(a.phone)}','${esc(a.name)}','${esc(a.pref_date||'')}','${esc(a.pref_time||'')}','${esc(a.pay_ref||'')}','${esc(a.pay_utr||'')}')" style="background:#0b8f8f;color:#fff">${a.pay_ref&&a.pay_status!=='verified'?'✅ Payment received – Confirm':'Confirm'}</button>
     <button onclick="setStatus(${a.id},'cancelled')" style="background:#d64545;color:#fff">Cancel</button>
     <button onclick="delAppt(${a.id})" style="background:white;color:var(--navy);border:1px solid #d4e5e7">Delete</button>
     <button onclick="toggleNotes(${a.id})" style="background:white;color:var(--teal);border:1px solid #d4e5e7">Notes</button>
@@ -600,15 +617,20 @@ async function addNote(id){
 
 function esc(s){return String(s).replace(/</g,"&lt;");}
 
-async function setStatus(id,status,phone,name,date,time){
+async function setStatus(id,status,phone,name,date,time,payRef,payUtr){
+ if(status==="confirmed" && payRef){
+  if(!confirm("Kya aapne ye payment UPI app mein check kar li?\n\nRef: "+payRef+"\nUTR: "+payUtr+"\n\nOK dabane par appointment confirm ho jayegi.")) return;
+ }
+ const payload={status};
+ if(status==="confirmed" && payRef) payload.pay_status="verified";
  await fetch("/api/admin/appointments/"+id,{
   method:"PATCH",
   headers:{"Content-Type":"application/json","Authorization":"Bearer "+TOKEN},
-  body:JSON.stringify({status})
+  body:JSON.stringify(payload)
  });
  loadAppointments();
  if(status==="confirmed" && phone){
-  const text=`Hello ${encodeURIComponent(name)}, your appointment at J.K. Hospital Dental Care Center is confirmed for ${encodeURIComponent(date)} at ${encodeURIComponent(time)}. See you then!`;
+  const text=`Hello ${encodeURIComponent(name)}, your appointment at J.K. Hospital Dental Care Center is confirmed for ${encodeURIComponent(date)} at ${encodeURIComponent(time)}.${payRef?encodeURIComponent(" Your advance payment (Ref "+payRef+") has been received."):""} See you then!`;
   window.open(`https://wa.me/91${phone.replace(/\D/g,"").slice(-10)}?text=${text}`,"_blank");
  }
 }

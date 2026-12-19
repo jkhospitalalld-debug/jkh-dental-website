@@ -60,7 +60,7 @@ label{display:block;font-weight:bold;font-size:13px;margin:16px 0 7px}input{widt
 <a class="google-review-portal-btn" href="https://search.google.com/local/writereview?placeid=ChIJ75HiR7PKmjkRxLn1f68N6NM" target="_blank" rel="noopener">⭐ Leave a Google Review</a>
 </div></div>
 <div class="wrap">
-<div class="hero"><div><h1 id="welcome">Welcome</h1><p>Your J.K. Dental account overview.</p><div id="showUhid" class="uhid"></div></div><div style="display:flex;gap:10px;align-items:center"><button class="btn secondary" onclick="manualRefresh()" id="refreshBtn">🔄 Refresh</button><a class="btn" href="/#appointment">Book Appointment</a></div></div>
+<div class="hero"><div><h1 id="welcome">Welcome</h1><p>Your J.K. Dental account overview.</p><div id="showUhid" class="uhid"></div></div><div style="display:flex;gap:10px;align-items:center"><button class="btn secondary" onclick="manualRefresh()" id="refreshBtn">🔄 Refresh</button><a class="btn" href="/?from=portal#appointment" onclick="rememberPortalPatient()">Book Appointment</a></div></div>
 <div class="tabs">
 <button class="tab sel" data-id="dashboard" onclick="show('dashboard')">Dashboard</button>
 <button class="tab" data-id="appointments" onclick="show('appointments')">Appointments</button>
@@ -79,7 +79,7 @@ label{display:block;font-weight:bold;font-size:13px;margin:16px 0 7px}input{widt
 <div class="card"><div class="stat" id="statBalance">₹0</div><div class="mut">Outstanding Balance</div></div>
 </div><div class="panel"><h2>Next Appointment</h2><div id="nextAppt"><p class="mut">Loading...</p></div></div></div>
 
-<div id="appointments" class="content" style="display:none"><div class="panel"><h2>Appointments</h2><div id="apptList"><p class="mut">Loading...</p></div><a class="btn" href="/#appointment" style="display:inline-block;margin-top:12px">Request New Appointment</a></div></div>
+<div id="appointments" class="content" style="display:none"><div class="panel"><h2>Appointments</h2><div id="apptList"><p class="mut">Loading...</p></div><a class="btn" href="/?from=portal#appointment" onclick="rememberPortalPatient()" style="display:inline-block;margin-top:12px">Request New Appointment</a></div></div>
 
 <div id="treatment" class="content" style="display:none"><div class="panel"><h2>Treatment History</h2><div id="treatmentList"><p class="mut">Loading...</p></div></div></div>
 
@@ -174,7 +174,7 @@ async function login(){
   const displayName=matchedBill?.name||patient?.form?.name||'Patient';
   const displayAge=matchedBill?.age||patient?.form?.age||'-';
   const displaySex=matchedBill?.sex||patient?.form?.sex||'-';
-  STATE.uhid=uhid; STATE.mobile=mobile; STATE.patient=patient; STATE.bills=bills;
+  STATE.uhid=uhid; STATE.mobile=mobile; STATE.patient=patient; STATE.bills=bills; STATE.name=displayName;
   document.getElementById('welcome').textContent='Welcome, '+displayName;
   document.getElementById('showUhid').textContent='UHID: '+uhid;
   document.getElementById('pn').textContent=displayName;
@@ -243,6 +243,10 @@ function fmtNextVisit(v){
  return `${datePart}, ${String(hr).padStart(2,'0')}:${mi} ${ampm}`;
 }
 
+// Hands the logged-in patient's name/mobile to the booking form (same tab only).
+function rememberPortalPatient(){
+ try{ sessionStorage.setItem("jkh_portal_patient",JSON.stringify({name:STATE.name||"",phone:String(STATE.mobile||"").replace(/\D/g,"").slice(-10)})); }catch(e){}
+}
 function todayStr(){return new Date().toISOString().slice(0,10);}
 
 function renderNextAppointment(){
