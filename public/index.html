@@ -581,6 +581,7 @@ const CLINIC_NAME="J.K. Hospital Dental Care Center";
 // Patient Portal sends existing patients here with ?from=portal (no payment).
 const PORTAL=new URLSearchParams(location.search).get("from")==="portal";
 let payRef="";
+let portalInfo={uhid:"",ageSex:""};
 
 function genPayRef(){
  const chars="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -600,6 +601,7 @@ function applyBookingMode(){
    const saved=JSON.parse(sessionStorage.getItem("jkh_portal_patient")||"null");
    if(saved){
     if(saved.name&&!document.getElementById("name").value) document.getElementById("name").value=saved.name;
+    portalInfo={uhid:saved.uhid||"",ageSex:saved.ageSex||""};
     if(saved.phone&&!document.getElementById("phone").value) document.getElementById("phone").value=saved.phone;
    }
   }catch(e){}
@@ -697,7 +699,7 @@ async function submitAppointment(utr){
    method:"POST",
    headers:{"Content-Type":"application/json"},
    body:JSON.stringify({name,phone,patientType,service,date,time,message:msg,
-    source:PORTAL?"portal":"website",payRef:PORTAL?"":payRef,payUtr:PORTAL?"":utr})
+    source:PORTAL?"portal":"website",uhid:PORTAL?portalInfo.uhid:"",ageSex:PORTAL?portalInfo.ageSex:"",payRef:PORTAL?"":payRef,payUtr:PORTAL?"":utr})
   });
   if(!res.ok){
    let err="Could not save appointment. Please try again or call the clinic.";
@@ -710,6 +712,7 @@ async function submitAppointment(utr){
    ?"Appointment request saved! The clinic will confirm it shortly. Opening WhatsApp..."
    :"Request submitted with payment reference "+doneRef+". The clinic will verify your payment and confirm your appointment. Opening WhatsApp...";
   let text=`Appointment Request%0AName: ${encodeURIComponent(name)}%0AMobile: ${encodeURIComponent(phone)}%0APatient Type: ${encodeURIComponent(patientType)}%0ATreatment: ${encodeURIComponent(service)}%0ADate: ${encodeURIComponent(date)}%0ATime: ${encodeURIComponent(time)}%0AMessage: ${encodeURIComponent(msg||"None")}`;
+  if(PORTAL&&portalInfo.uhid) text+=`%0AUHID: ${encodeURIComponent(portalInfo.uhid)}`;
   if(!PORTAL) text+=`%0APayment: Rs ${ADVANCE_AMOUNT} paid%0AReference: ${encodeURIComponent(doneRef)}%0AUTR: ${encodeURIComponent(utr)}`;
   window.open(`https://wa.me/919450595694?text=${text}`,"_blank");
   const keepDate=document.getElementById("checkDate").value;

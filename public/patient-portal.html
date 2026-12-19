@@ -174,7 +174,7 @@ async function login(){
   const displayName=matchedBill?.name||patient?.form?.name||'Patient';
   const displayAge=matchedBill?.age||patient?.form?.age||'-';
   const displaySex=matchedBill?.sex||patient?.form?.sex||'-';
-  STATE.uhid=uhid; STATE.mobile=mobile; STATE.patient=patient; STATE.bills=bills; STATE.name=displayName;
+  STATE.uhid=uhid; STATE.mobile=mobile; STATE.patient=patient; STATE.bills=bills; STATE.name=displayName; STATE.ageSex=displayAge+' / '+displaySex;
   document.getElementById('welcome').textContent='Welcome, '+displayName;
   document.getElementById('showUhid').textContent='UHID: '+uhid;
   document.getElementById('pn').textContent=displayName;
@@ -245,7 +245,7 @@ function fmtNextVisit(v){
 
 // Hands the logged-in patient's name/mobile to the booking form (same tab only).
 function rememberPortalPatient(){
- try{ sessionStorage.setItem("jkh_portal_patient",JSON.stringify({name:STATE.name||"",phone:String(STATE.mobile||"").replace(/\D/g,"").slice(-10)})); }catch(e){}
+ try{ sessionStorage.setItem("jkh_portal_patient",JSON.stringify({name:STATE.name||"",uhid:STATE.uhid||"",ageSex:STATE.ageSex||"",phone:String(STATE.mobile||"").replace(/\D/g,"").slice(-10)})); }catch(e){}
 }
 function todayStr(){return new Date().toISOString().slice(0,10);}
 

@@ -535,6 +535,7 @@ async function loadAppointments(){
     <span style="font-size:12px">${a.pay_status==='verified'?'✅ Payment verified':'⏳ Check this payment in your UPI app, then confirm'}</span>
    </div>`:''}
    <p>📞 ${esc(a.phone)} &nbsp;•&nbsp; ${esc(a.patient_type||'-')}</p>
+   ${a.uhid?`<p>🆔 UHID: <b>${esc(a.uhid)}</b>${a.age_sex?' &nbsp;•&nbsp; '+esc(a.age_sex):''}</p>`:''}
    <p>🦷 ${esc(a.service||'-')}</p>
    <p>📅 ${esc(a.pref_date||'-')} &nbsp; 🕒 ${esc(a.pref_time||'-')}</p>
    ${a.message?`<p>📝 ${esc(a.message)}</p>`:""}
