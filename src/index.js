@@ -330,15 +330,41 @@ export default {
     }
 
     // Public: submit a new appointment request
+    // - source "portal"  : existing patient booking from the Patient Portal (no payment)
+    // - otherwise        : new patient from the website, must carry a UPI payment
+    //                      reference code + transaction ID that the clinic verifies.
     if (path === "/api/appointments" && request.method === "POST") {
       const body = await request.json();
       if (!body.name || !body.phone) return json({ error: "name and phone required" }, 400);
+      await ensureApptColumns(env);
+      const source = body.source === "portal" ? "portal" : "website";
+      let payRef = "", payUtr = "", payAmount = 0, payStatus = "none";
+      if (source === "website") {
+        payRef = String(body.payRef || "").trim().toUpperCase();
+        payUtr = String(body.payUtr || "").replace(/\s/g, "").toUpperCase();
+        if (!/^JKH-[A-Z0-9]{6}$/.test(payRef)) return json({ error: "Invalid payment reference. Please try again." }, 400);
+        if (!/^[A-Z0-9]{10,25}$/.test(payUtr)) return json({ error: "Please enter a valid UPI transaction ID (UTR)." }, 400);
+        const dup = await env.DB.prepare(
+          "SELECT id FROM appointments WHERE pay_utr = ? OR pay_ref = ?"
+        ).bind(payUtr, payRef).first();
+        if (dup) return json({ error: "This transaction ID or reference has already been used." }, 409);
+        payAmount = ADVANCE_AMOUNT;
+        payStatus = "submitted";
+      }
+      if (body.date && body.time) {
+        await ensureApptIndex(env);
+        const taken = await env.DB.prepare(
+          "SELECT id FROM appointments WHERE pref_date = ? AND pref_time = ? AND status != 'cancelled'"
+        ).bind(body.date, body.time).first();
+        if (taken) return json({ error: "This time slot was just booked. Please select another slot." }, 409);
+      }
       await env.DB.prepare(
-        `INSERT INTO appointments (name, phone, patient_type, service, pref_date, pref_time, message, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
+        `INSERT INTO appointments (name, phone, patient_type, service, pref_date, pref_time, message, status, created_at, source, pay_ref, pay_utr, pay_amount, pay_status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)`
       ).bind(
-        body.name, body.phone, body.patientType || "", body.service || "",
-        body.date || "", body.time || "", body.message || "", Date.now()
+        body.name, body.phone, source === "portal" ? "Existing Patient" : "New Patient", body.service || "",
+        body.date || "", body.time || "", body.message || "", Date.now(),
+        source, payRef, payUtr, payAmount, payStatus
       ).run();
       return json({ ok: true });
     }
@@ -350,6 +376,7 @@ export default {
       // Rows-read friendly: newest 200 (by primary key, no scan) plus every
       // booking for the requested date (indexed on pref_date).
       await ensureApptIndex(env);
+      await ensureApptColumns(env);
       const recent = await env.DB.prepare(
         "SELECT * FROM appointments ORDER BY id DESC LIMIT 200"
       ).all();
@@ -374,6 +401,12 @@ export default {
       const body = await request.json();
       await env.DB.prepare("UPDATE appointments SET status = ? WHERE id = ?")
         .bind(body.status, statusMatch[1]).run();
+      // Clinic marks the UPI payment as checked when confirming a paid request.
+      if (["verified", "submitted", "rejected"].includes(body.pay_status)) {
+        await ensureApptColumns(env);
+        await env.DB.prepare("UPDATE appointments SET pay_status = ? WHERE id = ?")
+          .bind(body.pay_status, statusMatch[1]).run();
+      }
       return json({ ok: true });
     }
 
@@ -506,6 +539,33 @@ export default {
     return env.ASSETS.fetch(request);
   },
 };
+
+// Advance a NEW patient pays online to request an appointment (Rs).
+const ADVANCE_AMOUNT = 350;
+
+// Adds the payment/source columns to the existing appointments table the
+// first time they are needed (no manual database step required).
+let apptColumnsReady = false;
+async function ensureApptColumns(env) {
+  if (apptColumnsReady) return;
+  try {
+    const info = await env.DB.prepare("PRAGMA table_info(appointments)").all();
+    const have = new Set((info.results || []).map(r => r.name));
+    const cols = [
+      ["source", "TEXT DEFAULT ''"],
+      ["pay_ref", "TEXT DEFAULT ''"],
+      ["pay_utr", "TEXT DEFAULT ''"],
+      ["pay_amount", "INTEGER DEFAULT 0"],
+      ["pay_status", "TEXT DEFAULT 'none'"]
+    ];
+    for (const [name, def] of cols) {
+      if (!have.has(name)) {
+        await env.DB.prepare("ALTER TABLE appointments ADD COLUMN " + name + " " + def).run();
+      }
+    }
+    apptColumnsReady = true;
+  } catch (e) { /* retried on the next request */ }
+}
 
 let apptIndexReady = false;
 async function ensureApptIndex(env) {
