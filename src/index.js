@@ -359,12 +359,14 @@ export default {
         if (taken) return json({ error: "This time slot was just booked. Please select another slot." }, 409);
       }
       await env.DB.prepare(
-        `INSERT INTO appointments (name, phone, patient_type, service, pref_date, pref_time, message, status, created_at, source, pay_ref, pay_utr, pay_amount, pay_status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO appointments (name, phone, patient_type, service, pref_date, pref_time, message, status, created_at, source, pay_ref, pay_utr, pay_amount, pay_status, uhid, age_sex)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(
         body.name, body.phone, source === "portal" ? "Existing Patient" : "New Patient", body.service || "",
         body.date || "", body.time || "", body.message || "", Date.now(),
-        source, payRef, payUtr, payAmount, payStatus
+        source, payRef, payUtr, payAmount, payStatus,
+        source === "portal" ? String(body.uhid || "").trim().slice(0, 40) : "",
+        source === "portal" ? String(body.ageSex || "").trim().slice(0, 40) : ""
       ).run();
       return json({ ok: true });
     }
@@ -556,7 +558,9 @@ async function ensureApptColumns(env) {
       ["pay_ref", "TEXT DEFAULT ''"],
       ["pay_utr", "TEXT DEFAULT ''"],
       ["pay_amount", "INTEGER DEFAULT 0"],
-      ["pay_status", "TEXT DEFAULT 'none'"]
+      ["pay_status", "TEXT DEFAULT 'none'"],
+      ["uhid", "TEXT DEFAULT ''"],
+      ["age_sex", "TEXT DEFAULT ''"]
     ];
     for (const [name, def] of cols) {
       if (!have.has(name)) {
