@@ -123,6 +123,12 @@ nav a{width:100%;padding:16px 0;border-bottom:1px solid #eef3f3;font-size:16px}
 #faqChatInput{flex:1;border:1px solid #d8e4e6;border-radius:20px;padding:10px 13px;outline:none;font:inherit;font-size:13px}
 #faqChatSend{width:44px;border:0;border-radius:50%;background:var(--teal);color:#fff;font-weight:800;cursor:pointer}
 @media(max-width:600px){#faqChatLauncher{right:14px;bottom:74px}#faqChatBox{right:10px;bottom:72px;width:calc(100vw - 20px);height:min(620px,calc(100vh - 90px))}}
+
+.slot-chip{display:inline-block;padding:7px 12px;border-radius:20px;font-size:12px;font-weight:700;margin:4px 4px 0 0;border:2px solid transparent;font-family:inherit}
+.slot-chip.free{background:#dff5e8;color:#127a43;cursor:pointer}
+.slot-chip.free:active{transform:scale(.96)}
+.slot-chip.free.sel{background:#0b8f8f;color:#fff;border-color:#085f5f}
+.slot-chip.busy{background:#fde2e2;color:#b02a2a;text-decoration:line-through;cursor:not-allowed}
 </style>
 
 <style id="google-review-cta-css">
@@ -241,7 +247,7 @@ nav a{width:100%;padding:16px 0;border-bottom:1px solid #eef3f3;font-size:16px}
 <p class="sub">Send your details and preferred time. The clinic can confirm your appointment by phone.</p>
 <div class="about-box" style="max-width:720px;margin:auto">
 <div style="background:var(--bg);border-radius:12px;padding:16px;margin-bottom:20px">
-<label style="font-weight:700;font-size:13px;color:var(--navy);display:block;margin-bottom:8px">Check Available Time Slots</label>
+<label style="font-weight:700;font-size:13px;color:var(--navy);display:block;margin-bottom:8px">Select Date &amp; Time Slot</label>
 <input id="checkDate" type="date" style="margin-bottom:8px">
 <button type="button" class="btn" style="width:100%;background:var(--navy)" onclick="checkSlots()">Check Booked Slots</button>
 <div id="slotsResult" style="margin-top:10px;font-size:13px"></div>
@@ -252,8 +258,8 @@ nav a{width:100%;padding:16px 0;border-bottom:1px solid #eef3f3;font-size:16px}
 <select id="patientType" required><option value="">New or Existing Patient?</option><option>New Patient</option><option>Existing Patient</option></select>
 <select id="service" required><option value="">Select Treatment</option><option>Dental Consultation</option><option>Root Canal Treatment</option><option>Crown / Bridge</option><option>Dental Implant</option><option>Extraction / Oral Surgery</option><option>Other</option></select>
 <input id="date" type="date" required>
-<input id="time" type="time" required>
-<p id="slotSuggestMsg" style="font-size:12px;margin:4px 0 8px"></p>
+<input id="time" type="hidden">
+<div id="selectedSlotBox" style="border-radius:10px;padding:11px 14px;font-size:13px;font-weight:700;margin:2px 0 10px"></div>
 <textarea id="message" placeholder="Any symptoms or message (optional)"></textarea>
 <button class="btn" type="submit">Book Appointment</button>
 <p id="apptMsg" style="font-size:13px;margin-top:8px"></p>
@@ -482,21 +488,21 @@ async function checkSlots(){
    ?`<span style="color:var(--ink)"><b>${busy.length}</b> appointment${busy.length>1?"s":""} already booked on this date.</span>`
    :`<span style="color:#18a85b">No appointments booked yet for this date — all slots are free.</span>`;
   // Full-day grid: every 10-minute slot of each session, booked vs free.
-  const chip="display:inline-block;padding:4px 9px;border-radius:20px;font-size:11.5px;font-weight:700;margin:3px 4px 0 0";
-  let freeCount=0;
+    let freeCount=0;
   CLINIC_SESSIONS.forEach((s,i)=>{
    let cells="";
    for(let m=s.start;m+SLOT_GAP_MINUTES<=s.end;m+=SLOT_GAP_MINUTES){
     if(hasConflict(m,busy)){
-     cells+=`<span style="${chip};background:#fde2e2;color:#b02a2a;text-decoration:line-through">${minutesToDisplay(m)}</span>`;
+     cells+=`<span class="slot-chip busy">${minutesToDisplay(m)}</span>`;
     }else{
      freeCount++;
-     cells+=`<span style="${chip};background:#dff5e8;color:#127a43">${minutesToDisplay(m)}</span>`;
+     const isSel=selectedSlot&&selectedSlot.date===date&&selectedSlot.minutes===m;
+     cells+=`<button type="button" class="slot-chip free${isSel?" sel":""}" data-min="${m}">${minutesToDisplay(m)}</button>`;
     }
    }
    html+=`<div style="margin-top:10px;font-weight:700;color:var(--navy)">${i===0?"Morning":"Evening"} (${minutesToDisplay(s.start)} – ${minutesToDisplay(s.end)})</div>${cells}`;
   });
-  html+=`<div style="margin-top:8px;font-size:12px;color:var(--muted)">🟢 Green = available &nbsp; 🔴 Red = booked</div>`;
+  html+=`<div style="margin-top:8px;font-size:12px;color:var(--muted)">🟢 Green = available (tap to select) &nbsp; 🔴 Red = booked</div>`;
   const bestSlot=findNextVacantSlot(CLINIC_SESSIONS[0].start,busy);
   if(bestSlot>=0&&freeCount>0){
    html+=`<div style="margin-top:6px;color:#0b8f8f;font-weight:700">Next vacant slot: ${minutesToDisplay(bestSlot)}</div>`;
@@ -505,34 +511,52 @@ async function checkSlots(){
   }
   result.style.color="";
   result.innerHTML=html;
+  // A slot that got booked meanwhile must not stay selected.
+  if(selectedSlot&&selectedSlot.date===date&&hasConflict(selectedSlot.minutes,busy)){
+   selectedSlot=null;updateSelectedBox();
+  }
  }catch(e){
   result.style.color="#d64545";result.textContent="Could not check availability. Please try again.";
  }
 }
 
-// Live-checks the chosen date+time while the patient is filling the form.
-// If the slot is already taken (by a website booking or a doctor-fixed
-// OPD follow-up), it auto-fills the next vacant slot and explains why.
-async function suggestSlotIfBusy(){
- const dateEl=document.getElementById("date");
+// ---- Slot selection: tap a green slot -> time is filled automatically ----
+let selectedSlot=null; // {date, minutes}
+function updateSelectedBox(){
+ const box=document.getElementById("selectedSlotBox");
  const timeEl=document.getElementById("time");
- const suggestMsg=document.getElementById("slotSuggestMsg");
- if(!dateEl.value||!timeEl.value){ suggestMsg.textContent=""; return; }
- const busy=await fetchBusyMinutes(dateEl.value);
- const requested=timeToMinutes(timeEl.value);
- if(isNaN(requested)||!hasConflict(requested,busy)){ suggestMsg.textContent=""; return; }
- const next=findNextVacantSlot(requested,busy);
- if(next<0){
-  suggestMsg.style.color="#d64545";
-  suggestMsg.textContent="Is time ke baad is din koi slot khali nahi hai, kripya doosri date chunein.";
-  return;
+ if(selectedSlot){
+  timeEl.value=minutesToTimeValue(selectedSlot.minutes);
+  box.style.background="#e3f6f6";box.style.color="#0b6f6f";
+  box.textContent="✅ Selected time: "+minutesToDisplay(selectedSlot.minutes);
+ }else{
+  timeEl.value="";
+  box.style.background="#fff4e0";box.style.color="#7a5b00";
+  box.textContent="⏰ Please select a date and tap a green time slot above.";
  }
- timeEl.value=minutesToTimeValue(next);
- suggestMsg.style.color="#7a5b00";
- suggestMsg.textContent=`Ye time already booked hai — agla khali slot ${minutesToDisplay(next)} bhar diya gaya hai.`;
 }
-document.getElementById("time").addEventListener("change",suggestSlotIfBusy);
-document.getElementById("date").addEventListener("change",suggestSlotIfBusy);
+updateSelectedBox();
+document.getElementById("slotsResult").addEventListener("click",function(ev){
+ const btn=ev.target.closest(".slot-chip.free");
+ if(!btn) return;
+ const date=document.getElementById("checkDate").value;
+ selectedSlot={date,minutes:Number(btn.dataset.min)};
+ document.getElementById("date").value=date;
+ document.querySelectorAll("#slotsResult .slot-chip.free").forEach(c=>c.classList.remove("sel"));
+ btn.classList.add("sel");
+ updateSelectedBox();
+ document.getElementById("apptMsg").textContent="";
+});
+// Keep the slot-check date and the form date the same, and reload the grid.
+function onDateChanged(from){
+ const other=from==="checkDate"?"date":"checkDate";
+ const v=document.getElementById(from).value;
+ document.getElementById(other).value=v;
+ selectedSlot=null;updateSelectedBox();
+ if(v) checkSlots(); else document.getElementById("slotsResult").innerHTML="";
+}
+document.getElementById("checkDate").addEventListener("change",()=>onDateChanged("checkDate"));
+document.getElementById("date").addEventListener("change",()=>onDateChanged("date"));
 
 async function sendAppointment(e){
  e.preventDefault();
@@ -544,12 +568,26 @@ async function sendAppointment(e){
  const msg=document.getElementById("message").value.trim();
  const apptMsg=document.getElementById("apptMsg");
  const btn=e.target.querySelector("button");
+ if(!selectedSlot||selectedSlot.date!==date){
+  apptMsg.style.color="#d64545";
+  apptMsg.textContent="Please select a green time slot first.";
+  document.getElementById("slotsResult").scrollIntoView({behavior:"smooth",block:"center"});
+  return;
+ }
  btn.disabled=true;btn.textContent="Booking...";
  apptMsg.style.color="var(--muted)";apptMsg.textContent="";
  // Re-check right before submit in case someone else booked this slot
- // in the last few seconds — adjusts the time one more time if needed.
- await suggestSlotIfBusy();
- const time=document.getElementById("time").value;
+ // in the last few seconds.
+ const busyNow=await fetchBusyMinutes(date);
+ if(hasConflict(selectedSlot.minutes,busyNow)){
+  selectedSlot=null;updateSelectedBox();
+  await checkSlots();
+  apptMsg.style.color="#d64545";
+  apptMsg.textContent="Sorry, this slot was just booked by someone else. Please select another green slot.";
+  btn.disabled=false;btn.textContent="Book Appointment";
+  return;
+ }
+ const time=minutesToTimeValue(selectedSlot.minutes);
  try{
   const res=await fetch("/api/appointments",{
    method:"POST",
@@ -562,6 +600,10 @@ async function sendAppointment(e){
   const text=`Appointment Request%0AName: ${encodeURIComponent(name)}%0AMobile: ${encodeURIComponent(phone)}%0APatient Type: ${encodeURIComponent(patientType)}%0ATreatment: ${encodeURIComponent(service)}%0ADate: ${encodeURIComponent(date)}%0ATime: ${encodeURIComponent(time)}%0AMessage: ${encodeURIComponent(msg||"None")}`;
   window.open(`https://wa.me/919450595694?text=${text}`,"_blank");
   e.target.reset();
+  const keepDate=document.getElementById("checkDate").value;
+  selectedSlot=null;updateSelectedBox();
+  document.getElementById("date").value=keepDate;
+  if(keepDate) checkSlots();
  }catch(err){
   apptMsg.style.color="#d64545";
   apptMsg.textContent="Could not save appointment. Please try again or call the clinic.";
