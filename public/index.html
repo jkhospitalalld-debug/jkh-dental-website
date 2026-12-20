@@ -256,6 +256,10 @@ nav a{width:100%;padding:16px 0;border-bottom:1px solid #eef3f3;font-size:16px}
 <div id="portalBanner" style="display:none;background:#e3f6f6;color:#0b6f6f;border-radius:10px;padding:10px 14px;font-size:13px;font-weight:700;margin-bottom:10px">✅ Booking as an existing patient (Patient Portal). No advance payment needed.</div>
 <input id="name" placeholder="Patient Name" required>
 <input id="phone" type="tel" placeholder="Mobile Number" required>
+<div style="display:flex;gap:10px">
+<input id="age" type="number" inputmode="numeric" min="0" max="130" placeholder="Age" required style="flex:1;min-width:0">
+<select id="sex" required style="flex:1;min-width:0"><option value="">Sex</option><option value="M">Male</option><option value="F">Female</option><option value="O">Other</option></select>
+</div>
 <select id="patientType" required onchange="onPatientTypeChange()"><option value="">New or Existing Patient?</option><option>New Patient</option><option>Existing Patient</option></select>
 <select id="service" required><option value="">Select Treatment</option><option>Dental Consultation</option><option>Root Canal Treatment</option><option>Crown / Bridge</option><option>Dental Implant</option><option>Extraction / Oral Surgery</option><option>Other</option></select>
 <p id="patientNote" style="display:none;background:#fff4e0;color:#7a5b00;border-radius:10px;padding:10px 14px;font-size:13px;font-weight:700;margin:0 0 10px">Existing patients please book from the <a href="/patient-portal.html" style="color:#0b6f6f;text-decoration:underline">Patient Portal</a> (login with your UHID). This website form is for new patients.</p>
@@ -587,7 +591,7 @@ const CLINIC_NAME="J.K. Hospital Dental Care Center";
 // Patient Portal sends existing patients here with ?from=portal (no payment).
 const PORTAL=new URLSearchParams(location.search).get("from")==="portal";
 let payRef="";
-let portalInfo={uhid:"",ageSex:""};
+let portalInfo={uhid:""};
 
 function genPayRef(){
  const chars="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -607,7 +611,11 @@ function applyBookingMode(){
    const saved=JSON.parse(sessionStorage.getItem("jkh_portal_patient")||"null");
    if(saved){
     if(saved.name&&!document.getElementById("name").value) document.getElementById("name").value=saved.name;
-    portalInfo={uhid:saved.uhid||"",ageSex:saved.ageSex||""};
+    portalInfo={uhid:saved.uhid||""};
+    const ag=parseInt(saved.age,10);
+    if(ag>=0&&ag<=130&&!document.getElementById("age").value) document.getElementById("age").value=ag;
+    const sx=/^m/i.test(saved.sex||"")?"M":/^f/i.test(saved.sex||"")?"F":/^o/i.test(saved.sex||"")?"O":"";
+    if(sx&&!document.getElementById("sex").value) document.getElementById("sex").value=sx;
     if(saved.phone&&!document.getElementById("phone").value) document.getElementById("phone").value=saved.phone;
    }
   }catch(e){}
@@ -717,6 +725,8 @@ async function submitAppointment(utr){
  const phone=document.getElementById("phone").value.trim();
  const patientType=PORTAL?"Existing Patient":"New Patient";
  const service=document.getElementById("service").value;
+ const age=document.getElementById("age").value.trim();
+ const sex=document.getElementById("sex").value;
  const date=document.getElementById("date").value;
  const msg=document.getElementById("message").value.trim();
  const apptMsg=document.getElementById("apptMsg");
@@ -741,7 +751,7 @@ async function submitAppointment(utr){
    method:"POST",
    headers:{"Content-Type":"application/json"},
    body:JSON.stringify({name,phone,patientType,service,date,time,message:msg,
-    source:PORTAL?"portal":"website",uhid:PORTAL?portalInfo.uhid:"",ageSex:PORTAL?portalInfo.ageSex:"",payRef:PORTAL?"":payRef,payUtr:PORTAL?"":utr})
+    source:PORTAL?"portal":"website",uhid:PORTAL?portalInfo.uhid:"",age,sex,payRef:PORTAL?"":payRef,payUtr:PORTAL?"":utr})
   });
   if(!res.ok){
    let err="Could not save appointment. Please try again or call the clinic.";
@@ -753,7 +763,7 @@ async function submitAppointment(utr){
   apptMsg.textContent=PORTAL
    ?"Appointment request saved! The clinic will confirm it shortly. Opening WhatsApp..."
    :"Request submitted with payment reference "+doneRef+". The clinic will verify your payment and confirm your appointment. Opening WhatsApp...";
-  let text=`Appointment Request%0AName: ${encodeURIComponent(name)}%0AMobile: ${encodeURIComponent(phone)}%0APatient Type: ${encodeURIComponent(patientType)}%0ATreatment: ${encodeURIComponent(service)}%0ADate: ${encodeURIComponent(date)}%0ATime: ${encodeURIComponent(time)}%0AMessage: ${encodeURIComponent(msg||"None")}`;
+  let text=`Appointment Request%0AName: ${encodeURIComponent(name)}%0AMobile: ${encodeURIComponent(phone)}%0AAge/Sex: ${encodeURIComponent(age+" / "+sex)}%0APatient Type: ${encodeURIComponent(patientType)}%0ATreatment: ${encodeURIComponent(service)}%0ADate: ${encodeURIComponent(date)}%0ATime: ${encodeURIComponent(time)}%0AMessage: ${encodeURIComponent(msg||"None")}`;
   if(PORTAL&&portalInfo.uhid) text+=`%0AUHID: ${encodeURIComponent(portalInfo.uhid)}`;
   if(!PORTAL) text+=`%0APayment: Rs ${ADVANCE_AMOUNT} paid%0AReference: ${encodeURIComponent(doneRef)}%0AUTR: ${encodeURIComponent(utr)}`;
   window.open(`https://wa.me/919450595694?text=${text}`,"_blank");
