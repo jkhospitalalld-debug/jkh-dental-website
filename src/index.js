@@ -6,18 +6,36 @@ export default {
     // Reception panel (separate site, jkh-billand-pres): read-only list of
     // website appointment requests for one date. Needs the RECEPTION_KEY
     // secret (set it in Cloudflare -> Settings -> Variables and Secrets).
-    if (path === "/api/reception/appointments") {
+    // Reception: after the clinic confirms a request in the admin panel it shows
+    // up here. "link" saves the UHID reception created for a NEW patient so the
+    // same request is never registered twice.
+    const linkMatch = path.match(/^\/api\/reception\/appointments\/(\d+)\/link$/);
+    if (path === "/api/reception/appointments" || linkMatch) {
       const cors = {
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Headers": "Content-Type, X-Reception-Key",
-        "Access-Control-Allow-Methods": "GET, OPTIONS"
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS"
       };
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
-      if (request.method !== "GET") return new Response("Method not allowed", { status: 405, headers: cors });
+      if (request.method !== (linkMatch ? "POST" : "GET")) return new Response("Method not allowed", { status: 405, headers: cors });
       const key = request.headers.get("X-Reception-Key") || "";
       if (!env.RECEPTION_KEY || key !== env.RECEPTION_KEY) {
         return new Response(JSON.stringify({ error: "Reception key required" }), {
           status: 401, headers: { "Content-Type": "application/json", ...cors }
+        });
+      }
+      if (linkMatch) {
+        await ensureApptColumns(env);
+        const b = await request.json().catch(() => ({}));
+        const uhid = String(b.uhid || "").trim().slice(0, 40);
+        if (!uhid) return new Response(JSON.stringify({ error: "uhid required" }), {
+          status: 400, headers: { "Content-Type": "application/json", ...cors }
+        });
+        await env.DB.prepare("UPDATE appointments SET uhid = ? WHERE id = ? AND (uhid IS NULL OR uhid = '')")
+          .bind(uhid, linkMatch[1]).run();
+        const row = await env.DB.prepare("SELECT uhid FROM appointments WHERE id = ?").bind(linkMatch[1]).first();
+        return new Response(JSON.stringify({ ok: true, uhid: row ? row.uhid : uhid }), {
+          headers: { "Content-Type": "application/json", ...cors }
         });
       }
       const date = url.searchParams.get("date") || "";
@@ -27,8 +45,9 @@ export default {
         });
       }
       await ensureApptIndex(env);
+      await ensureApptColumns(env);
       const { results } = await env.DB.prepare(
-        "SELECT id, name, phone, patient_type, service, pref_date, pref_time, message, status FROM appointments WHERE pref_date = ? AND status != 'cancelled' ORDER BY pref_time ASC, created_at ASC"
+        "SELECT id, name, phone, patient_type, service, pref_date, pref_time, message, status, source, uhid, age, sex, age_sex, pay_ref, pay_utr, pay_amount, pay_status FROM appointments WHERE pref_date = ? AND status = 'confirmed' ORDER BY pref_time ASC, created_at ASC"
       ).bind(date).all();
       return new Response(JSON.stringify(results), {
         headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...cors }
@@ -351,6 +370,15 @@ export default {
         payAmount = ADVANCE_AMOUNT;
         payStatus = "submitted";
       }
+      // Age and sex (M / F / O) are collected with every booking.
+      const age = String(body.age == null ? "" : body.age).trim().slice(0, 3);
+      let sex = String(body.sex || "").trim().toUpperCase().slice(0, 1);
+      if (sex && !["M", "F", "O"].includes(sex)) sex = "O";
+      if (source === "website") {
+        if (!/^\d{1,3}$/.test(age) || Number(age) > 130) return json({ error: "Please enter a valid age." }, 400);
+        if (!sex) return json({ error: "Please select sex." }, 400);
+      }
+      const ageSex = (age || sex) ? ((age || "-") + " / " + (sex || "-")) : "";
       if (body.date && body.time) {
         await ensureApptIndex(env);
         const taken = await env.DB.prepare(
@@ -359,14 +387,14 @@ export default {
         if (taken) return json({ error: "This time slot was just booked. Please select another slot." }, 409);
       }
       await env.DB.prepare(
-        `INSERT INTO appointments (name, phone, patient_type, service, pref_date, pref_time, message, status, created_at, source, pay_ref, pay_utr, pay_amount, pay_status, uhid, age_sex)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO appointments (name, phone, patient_type, service, pref_date, pref_time, message, status, created_at, source, pay_ref, pay_utr, pay_amount, pay_status, uhid, age_sex, age, sex)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(
         body.name, body.phone, source === "portal" ? "Existing Patient" : "New Patient", body.service || "",
         body.date || "", body.time || "", body.message || "", Date.now(),
         source, payRef, payUtr, payAmount, payStatus,
         source === "portal" ? String(body.uhid || "").trim().slice(0, 40) : "",
-        source === "portal" ? String(body.ageSex || "").trim().slice(0, 40) : ""
+        ageSex, age, sex
       ).run();
       return json({ ok: true });
     }
@@ -560,7 +588,9 @@ async function ensureApptColumns(env) {
       ["pay_amount", "INTEGER DEFAULT 0"],
       ["pay_status", "TEXT DEFAULT 'none'"],
       ["uhid", "TEXT DEFAULT ''"],
-      ["age_sex", "TEXT DEFAULT ''"]
+      ["age_sex", "TEXT DEFAULT ''"],
+      ["age", "TEXT DEFAULT ''"],
+      ["sex", "TEXT DEFAULT ''"]
     ];
     for (const [name, def] of cols) {
       if (!have.has(name)) {
