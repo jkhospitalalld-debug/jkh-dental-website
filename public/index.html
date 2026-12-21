@@ -262,7 +262,7 @@ nav a{width:100%;padding:16px 0;border-bottom:1px solid #eef3f3;font-size:16px}
 </div>
 <select id="patientType" required onchange="onPatientTypeChange()"><option value="">New or Existing Patient?</option><option>New Patient</option><option>Existing Patient</option></select>
 <select id="service" required><option value="">Select Treatment</option><option>Dental Consultation</option><option>Root Canal Treatment</option><option>Crown / Bridge</option><option>Dental Implant</option><option>Extraction / Oral Surgery</option><option>Other</option></select>
-<p id="patientNote" style="display:none;background:#fff4e0;color:#7a5b00;border-radius:10px;padding:10px 14px;font-size:13px;font-weight:700;margin:0 0 10px">Existing patients please book from the <a href="/patient-portal.html" style="color:#0b6f6f;text-decoration:underline">Patient Portal</a> (login with your UHID). This website form is for new patients.</p>
+<p id="patientNote" style="display:none;background:#fff4e0;color:#7a5b00;border-radius:10px;padding:10px 14px;font-size:13px;font-weight:700;margin:0 0 10px">Existing patients (registered within the last 90 days) please book from the <a href="/patient-portal.html" style="color:#0b6f6f;text-decoration:underline">Patient Portal</a> (login with your UHID). Registration older than 90 days? Please choose <b>New Patient</b>.</p>
 <input id="date" type="date" required>
 <input id="time" type="hidden">
 <div id="selectedSlotBox" style="border-radius:10px;padding:11px 14px;font-size:13px;font-weight:700;margin:2px 0 10px"></div>
@@ -589,7 +589,11 @@ const ADVANCE_AMOUNT=350;
 const CLINIC_UPI_ID="9450595694@ybl";
 const CLINIC_NAME="J.K. Hospital Dental Care Center";
 // Patient Portal sends existing patients here with ?from=portal (no payment).
-const PORTAL=new URLSearchParams(location.search).get("from")==="portal";
+const BILLING_API="https://jkh-billand-pres.jkhospitalalld.workers.dev";
+const PORTAL=(function(){
+ if(new URLSearchParams(location.search).get("from")!=="portal") return false;
+ try{const s=JSON.parse(sessionStorage.getItem("jkh_portal_patient")||"null");return !!(s&&s.uhid);}catch(e){return false;}
+})();
 let payRef="";
 let portalInfo={uhid:""};
 
@@ -687,6 +691,34 @@ function copyUpiId(){
   navigator.clipboard.writeText(CLINIC_UPI_ID).then(()=>done(true),fallback);
  }else fallback();
 }
+// Existing-patient bookings are allowed only for patients registered within the
+// last 90 days (or marked long-term) - the same rule the reception register uses.
+async function verifyPortalPatient(phone){
+ let uhid="";
+ try{uhid=(JSON.parse(sessionStorage.getItem("jkh_portal_patient")||"{}").uhid)||"";}catch(e){}
+ if(!uhid) return {ok:false,msg:"Please log in to the Patient Portal and book from there."};
+ try{
+  const res=await fetch(BILLING_API+"/api/patients/"+encodeURIComponent(uhid),{cache:"no-store"});
+  if(res.status===404) return {ok:false,msg:"Patient record not found. Please book as a New Patient."};
+  if(!res.ok) throw new Error("bad status");
+  const p=await res.json();
+  const f=p.form||{};
+  const digits=String(f.mobile||"").replace(/\D/g,"").slice(-10);
+  if(digits&&digits!==String(phone||"").replace(/\D/g,"").slice(-10))
+   return {ok:false,msg:"Mobile number does not match your patient record. Please book from the Patient Portal."};
+  if(!f.longTerm){
+   const d=String(f.date||"").slice(0,10);
+   if(/^\d{4}-\d{2}-\d{2}$/.test(d)){
+    const cut=new Date();cut.setDate(cut.getDate()-90);
+    if(d<cut.toLocaleDateString("en-CA"))
+     return {ok:false,msg:"Your registration is older than 90 days, so you cannot book as an Existing Patient. Please book as a New Patient from the website."};
+   }
+  }
+  return {ok:true};
+ }catch(e){
+  return {ok:false,msg:"Could not verify your patient record right now. Please try again in a moment."};
+ }
+}
 function setApptError(text){
  const apptMsg=document.getElementById("apptMsg");
  apptMsg.style.color="#d64545";apptMsg.textContent=text;
@@ -734,6 +766,14 @@ async function submitAppointment(utr){
  const idleText=PORTAL?"Book Appointment":"I have paid — Submit Request";
  btn.disabled=true;btn.textContent="Submitting...";
  apptMsg.style.color="var(--muted)";apptMsg.textContent="";
+ if(PORTAL){
+  const chk=await verifyPortalPatient(phone);
+  if(!chk.ok){
+   setApptError(chk.msg);
+   btn.disabled=false;btn.textContent=idleText;
+   return;
+  }
+ }
  // Re-check right before submit in case someone else booked this slot
  // in the last few seconds.
  const busyNow=await fetchBusyMinutes(date);
