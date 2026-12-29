@@ -59,6 +59,12 @@ a.back{color:var(--teal);font-weight:700;font-size:13px;text-decoration:none}
 </div>
 
 <div id="panel">
+<div class="box" id="pushSetupBox">
+<label>Push Notifications</label>
+<p style="color:var(--muted);font-size:13px;margin:4px 0 10px">Get notified instantly on this device when a patient sends a message or books an appointment, even if this app is closed.</p>
+<button onclick="enablePushNotifications()" id="enablePushBtn">🔔 Enable Notifications</button>
+<p id="pushMsg" style="font-size:13px;margin-top:8px"></p>
+</div>
 <div class="box" style="display:flex;gap:10px;padding:14px">
 <button id="tabCasesBtn" onclick="showTab('cases')" style="margin:0">Case Photos</button>
 <button id="tabApptBtn" onclick="showTab('appt')" class="secondary" style="margin:0">Appointments</button>
@@ -110,12 +116,6 @@ a.back{color:var(--teal);font-weight:700;font-size:13px;text-decoration:none}
 </div>
 
 <div id="tabMessages" style="display:none">
-<div class="box" id="pushSetupBox">
-<label>Push Notifications</label>
-<p style="color:var(--muted);font-size:13px;margin:4px 0 10px">Get notified instantly on this device when a patient sends a message, even if this app is closed.</p>
-<button onclick="enablePushNotifications()" id="enablePushBtn">🔔 Enable Notifications</button>
-<p id="pushMsg" style="font-size:13px;margin-top:8px"></p>
-</div>
 <div class="box" id="conversationListBox">
 <label>Patient Conversations</label>
 <div id="conversationsList"><p style="color:var(--muted)">Loading...</p></div>
@@ -147,7 +147,7 @@ function show(el,on){document.getElementById(el).style.display=on?"block":"none"
 async function checkAuth(){
  if(!TOKEN){show("loginBox",true);show("panel",false);return;}
  const ok=await verify();
- if(ok){show("loginBox",false);show("panel",true);loadGrid();fetchApptBadgeCount();fetchMessagesBadgeCount();}
+ if(ok){show("loginBox",false);show("panel",true);loadGrid();fetchApptBadgeCount();fetchMessagesBadgeCount();syncPush();}
  else{TOKEN="";sessionStorage.removeItem("jkh_admin_pw");show("loginBox",true);show("panel",false);}
 }
 
@@ -161,11 +161,12 @@ async function verify(){
 async function login(){
  const pw=document.getElementById("pw").value;
  TOKEN=pw;
+ if("Notification" in window && Notification.permission==="default"){try{await Notification.requestPermission();}catch(e){}}
  const ok=await verify();
  if(ok){
   sessionStorage.setItem("jkh_admin_pw",TOKEN);
   document.getElementById("loginMsg").textContent="";
-  show("loginBox",false);show("panel",true);loadGrid();fetchApptBadgeCount();fetchMessagesBadgeCount();
+  show("loginBox",false);show("panel",true);loadGrid();fetchApptBadgeCount();fetchMessagesBadgeCount();syncPush();
  }else{
   document.getElementById("loginMsg").textContent="Wrong password. Try again.";
  }
@@ -383,41 +384,63 @@ function urlBase64ToUint8Array(base64String){
  return arr;
 }
 
-async function enablePushNotifications(){
+function setPushUI(state,text){
  const btn=document.getElementById("enablePushBtn");
  const msg=document.getElementById("pushMsg");
- if(!("serviceWorker" in navigator) || !("PushManager" in window)){
-  msg.style.color="#d64545"; msg.textContent="Push notifications are not supported on this browser.";
+ msg.style.color=state==="on"?"#18a85b":"#d64545";
+ msg.textContent=text;
+ btn.disabled=state==="busy";
+ btn.style.display=state==="on"?"none":"";
+ btn.textContent=state==="busy"?"Setting up...":"🔔 Enable Notifications";
+}
+
+// Makes sure this device is subscribed and saved on the server.
+async function savePushSubscription(){
+ await navigator.serviceWorker.register("/sw.js");
+ const reg=await navigator.serviceWorker.ready;
+ let sub=await reg.pushManager.getSubscription();
+ if(!sub){
+  sub=await reg.pushManager.subscribe({
+   userVisibleOnly:true,
+   applicationServerKey:urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
+  });
+ }
+ const res=await fetch("/api/push/subscribe",{
+  method:"POST",
+  headers:{"Content-Type":"application/json","Authorization":"Bearer "+TOKEN},
+  body:JSON.stringify(sub.toJSON())
+ });
+ if(!res.ok) throw new Error("save failed "+res.status);
+}
+
+// Runs automatically every time the admin panel opens.
+async function syncPush(){
+ if(!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)){
+  setPushUI("off","Push notifications are not supported on this browser.");
   return;
  }
- btn.disabled=true; btn.textContent="Setting up...";
- try{
-  const permission=await Notification.requestPermission();
-  if(permission!=="granted"){
-   msg.style.color="#d64545"; msg.textContent="Notification permission was not granted.";
-   btn.disabled=false; btn.textContent="🔔 Enable Notifications";
-   return;
-  }
-  const reg=await navigator.serviceWorker.register("/sw.js");
-  await navigator.serviceWorker.ready;
-  let sub=await reg.pushManager.getSubscription();
-  if(!sub){
-   sub=await reg.pushManager.subscribe({
-    userVisibleOnly:true,
-    applicationServerKey:urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
-   });
-  }
-  await fetch("/api/push/subscribe",{
-   method:"POST",
-   headers:{"Content-Type":"application/json","Authorization":"Bearer "+TOKEN},
-   body:JSON.stringify(sub.toJSON())
-  });
-  msg.style.color="#18a85b"; msg.textContent="Notifications enabled on this device.";
-  btn.textContent="✅ Notifications Enabled";
- }catch(e){
-  msg.style.color="#d64545"; msg.textContent="Could not enable notifications. Please try again.";
-  btn.disabled=false; btn.textContent="🔔 Enable Notifications";
+ if(Notification.permission==="denied"){
+  setPushUI("off","Notifications are blocked. Allow them in phone/browser settings, then reopen this app.");
+  return;
  }
+ if(Notification.permission!=="granted"){
+  setPushUI("off","Notifications are OFF. Tap the button once to turn them on.");
+  return;
+ }
+ setPushUI("busy","");
+ try{
+  await savePushSubscription();
+  setPushUI("on","✅ Notifications ON for this device.");
+ }catch(e){
+  setPushUI("off","Could not enable notifications. Please tap the button to try again.");
+ }
+}
+
+async function enablePushNotifications(){
+ if("Notification" in window && Notification.permission==="default"){
+  try{await Notification.requestPermission();}catch(e){}
+ }
+ await syncPush();
 }
 
 async function loadFaqs(){const list=document.getElementById("faqList");list.innerHTML="Loading...";try{const r=await fetch("/api/admin/faqs",{headers:{"Authorization":"Bearer "+TOKEN}});if(!r.ok)throw 0;const data=await r.json();if(!data.length){list.innerHTML='<p style="color:var(--muted)">No FAQs yet.</p>';return}list.innerHTML=data.map(f=>`<div class="faq-item"><h4>${esc(f.question)}</h4><div class="faq-meta">${esc(f.category||"General")} · Order ${f.display_order||0} · ${f.active?"Active":"Hidden"}</div><p>${esc(f.answer)}</p><div class="faq-actions"><button class="secondary" onclick="toggleFaqEdit(${f.id})">✏️ Edit</button><button class="danger" onclick="deleteFaq(${f.id})">Delete</button></div><div class="faq-edit" id="faqEdit${f.id}"><input id="fq${f.id}" value="${escAttr(f.question)}"><textarea id="fa${f.id}">${esc(f.answer)}</textarea><input id="fc${f.id}" value="${escAttr(f.category||"General")}"><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><input id="fo${f.id}" type="number" value="${Number(f.display_order)||0}" min="0"><select id="fx${f.id}"><option value="1" ${f.active?"selected":""}>Active</option><option value="0" ${!f.active?"selected":""}>Hidden</option></select></div><div class="faq-actions"><button onclick="updateFaq(${f.id})">Save Changes</button><button class="secondary" onclick="toggleFaqEdit(${f.id})">Cancel</button></div></div></div>`).join("")}catch(e){list.innerHTML='<p style="color:#d64545">Could not load FAQs.</p>'}}
