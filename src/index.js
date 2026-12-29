@@ -396,6 +396,9 @@ export default {
         source === "portal" ? String(body.uhid || "").trim().slice(0, 40) : "",
         ageSex, age, sex
       ).run();
+      // Notify the admin (best-effort)
+      await notifyAdminPush(env, "New appointment request",
+        `${body.name} — ${body.date || "date not set"} ${body.time || ""} (${source === "portal" ? "Existing" : "New"} patient)`);
       return json({ ok: true });
     }
 
